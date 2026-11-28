@@ -28,6 +28,8 @@ type GameSession = {
   discount: number;
   total: number | null;
   status: 'active' | 'closed';
+  set_minutes: number;
+  set_name: string | null;
 };
 type SaleItem = { id: string; session_id: string | null; product_id: string | null; name: string; price: number; cost: number; qty: number; created_at: string };
 type DbProduct = {
@@ -41,6 +43,8 @@ type DbProduct = {
   badge: string | null;
   available: boolean;
   sort: number;
+  set_minutes: number | null;
+  set_console: Console | null;
 };
 type Tab = 'masalar' | 'menyu' | 'hesabat' | 'ayarlar';
 
@@ -56,6 +60,9 @@ const fmtDur = (sec: number) => {
 const fmtHours = (min: number) => Math.floor(min / 60) + ' saat ' + pad(min % 60) + ' dəq';
 const billMinutes = (sec: number) => Math.max(1, Math.ceil(sec / 60));
 const timeCost = (sec: number, rate: number) => round2((billMinutes(sec) * rate) / 60);
+const sessionTimeCost = (s: { rate: number; set_minutes?: number | null }, sec: number) =>
+  s.set_minutes && s.set_minutes > 0 ? round2((Math.max(0, Math.ceil(sec / 60) - s.set_minutes) * s.rate) / 60) : timeCost(sec, s.rate);
+const fmtSetLen = (min: number) => (min % 60 ? Math.floor(min / 60) + ' saat ' + (min % 60) + ' dəq' : min / 60 + ' saat');
 const fmtClock = (iso: string) => new Date(iso).toLocaleTimeString('az-AZ', { hour: '2-digit', minute: '2-digit' });
 const fmtDay = (iso: string) => new Date(iso).toLocaleDateString('az-AZ', { day: '2-digit', month: '2-digit' });
 const catTitle = (id: string) => categories.find((c) => c.id === id)?.title ?? id;
@@ -69,7 +76,7 @@ function errText(message: string) {
   if (m.includes('already registered')) return 'Bu email artıq qeydiyyatdadır';
   if (m.includes('sessions_one_active_per_station') || m.includes('duplicate key')) return 'Bu masada artıq aktiv seans var';
   if (m.includes('icaz')) return 'Bu əməliyyat üçün icazəniz yoxdur';
-  if (m.includes('could not find the function')) return 'Baza hələ yenilənməyib: yeni SQL faylını Supabase-də işə salın';
+  if (m.includes('could not find the function') || m.includes('schema cache') || m.includes('set_minutes')) return 'Baza hələ yenilənməyib: yeni SQL faylını Supabase-də işə salın';
   if (m.includes('failed to fetch') || m.includes('network')) return 'İnternet bağlantısını yoxlayın';
   return message;
 }
@@ -315,7 +322,7 @@ function Panel({ email }: { email: string }) {
     for (const row of rt.data ?? []) r[row.console as Console] = num(row.price_per_hour);
     setRates(r);
     setProducts(((pr.data ?? []) as DbProduct[]).map((p) => ({ ...p, price: num(p.price), cost: num(p.cost) })));
-    const sessions = ((se.data ?? []) as GameSession[]).map((s) => ({ ...s, rate: num(s.rate) }));
+    const sessions = ((se.data ?? []) as GameSession[]).map((s) => ({ ...s, rate: num(s.rate), set_minutes: num(s.set_minutes) }));
     setActive(sessions);
     if (sessions.length) {
       const it = await supabase.from('sale_items').select('*').in('session_id', sessions.map((s) => s.id)).order('created_at');
@@ -385,7 +392,7 @@ function Panel({ email }: { email: string }) {
         ) : tab === 'menyu' ? (
           <ProductsAdmin products={products} reload={load} notify={notify} />
         ) : tab === 'hesabat' ? (
-          <Reports stations={stations} />
+          <Reports stations={stations} products={products} notify={notify} />
         ) : (
           <Settings stations={stations} rates={rates} reload={load} notify={notify} />
         )}
@@ -436,13 +443,16 @@ function StationsBoard({ stations, rates, active, items, products, offset, reloa
   const liveTotal = (s: GameSession) => {
     const sec = (now - new Date(s.started_at).getTime()) / 1000;
     const its = itemsBy[s.id] ?? [];
-    return timeCost(sec, s.rate) + its.reduce((a, i) => a + i.price * i.qty, 0);
+    return sessionTimeCost(s, sec) + its.reduce((a, i) => a + i.price * i.qty, 0);
   };
   const openSum = active.reduce((a, s) => a + liveTotal(s), 0);
 
-  const start = async (st: Station, consoleType: Console, customer: string, startedAt: string | null) => {
+  const sets = products.filter((p) => p.category === 'setler' && p.available && num(p.set_minutes) > 0);
+
+  const start = async (st: Station, consoleType: Console, customer: string, startedAt: string | null, setId: string | null) => {
     const args: Record<string, string> = { p_station: st.id, p_console: consoleType, p_customer: customer };
     if (startedAt) args.p_started_at = new Date(startedAt).toISOString();
+    if (setId) args.p_set = setId;
     const { error } = await supabase.rpc('start_session', args);
     if (error) notify(errText(error.message));
     else notify(st.name + ': vaxt başladı');
@@ -496,7 +506,8 @@ function StationsBoard({ stations, rates, active, items, products, offset, reloa
                 items={sessionBy[st.id] ? itemsBy[sessionBy[st.id].id] ?? [] : []}
                 rates={rates}
                 now={now}
-                onStart={(c, cust, at) => start(st, c, cust, at)}
+                sets={sets}
+                onStart={(c, cust, at, setId) => start(st, c, cust, at, setId)}
                 onOrder={() => setOrderTarget(sessionBy[st.id].id)}
                 onStop={() => setClosing(sessionBy[st.id])}
                 onRemoveItem={removeItem}
@@ -560,25 +571,29 @@ type CardProps = {
   items: SaleItem[];
   rates: Record<Console, number>;
   now: number;
-  onStart: (c: Console, customer: string, startedAt: string | null) => Promise<void>;
+  sets: DbProduct[];
+  onStart: (c: Console, customer: string, startedAt: string | null, setId: string | null) => Promise<void>;
   onOrder: () => void;
   onStop: () => void;
   onRemoveItem: (i: SaleItem) => void;
 };
 
-function StationCard({ station, session, items, rates, now, onStart, onOrder, onStop, onRemoveItem }: CardProps) {
+function StationCard({ station, session, items, rates, now, sets, onStart, onOrder, onStop, onRemoveItem }: CardProps) {
   const [consoleType, setConsoleType] = useState<Console>(station.console);
   const [customer, setCustomer] = useState('');
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
   const [late, setLate] = useState(false);
   const [lateAt, setLateAt] = useState(() => minutesAgo(30));
+  const [mode, setMode] = useState<'saat' | 'set'>('saat');
+  const [setId, setSetId] = useState<string | null>(null);
 
   useEffect(() => setConsoleType(station.console), [station.console]);
 
   const sec = session ? (now - new Date(session.started_at).getTime()) / 1000 : 0;
-  const tCost = session ? timeCost(sec, session.rate) : 0;
+  const tCost = session ? sessionTimeCost(session, sec) : 0;
   const iSum = items.reduce((a, i) => a + i.price * i.qty, 0);
+  const setLeft = session && session.set_minutes > 0 ? session.set_minutes * 60 - sec : null;
 
   return (
     <div className={'glass relative overflow-hidden rounded-2xl ' + (session ? 'neon-border' : '')}>
@@ -610,9 +625,22 @@ function StationCard({ station, session, items, rates, now, onStart, onOrder, on
               </div>
             </div>
           </div>
+          {setLeft !== null && (
+            <div
+              className={
+                'mt-3 rounded-xl px-3 py-2 text-[14px] font-semibold ' +
+                (setLeft > 0 ? 'border border-neon-violet/40 bg-neon-violet/10' : 'border border-neon-red/60 bg-neon-red/15 text-white')
+              }
+            >
+              {session.set_name ?? 'Set'} ·{' '}
+              {setLeft > 0 ? 'qalıb ' + fmtDur(setLeft) : 'set vaxtı bitib, əlavə vaxt +' + fmtDur(-setLeft)}
+            </div>
+          )}
           <div className="mt-3 space-y-1 text-[15px]">
             <div className="flex justify-between gap-3">
-              <span className="text-white/60">Oyun ({billMinutes(sec)} dəq)</span>
+              <span className="text-white/60">
+                {session.set_minutes > 0 ? 'Əlavə vaxt (' + Math.max(0, Math.ceil(sec / 60) - session.set_minutes) + ' dəq)' : 'Oyun (' + billMinutes(sec) + ' dəq)'}
+              </span>
               <span className="whitespace-nowrap tabular-nums">{azn(tCost)}</span>
             </div>
             <button type="button" className="flex w-full justify-between gap-3 text-left" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
@@ -652,6 +680,50 @@ function StationCard({ station, session, items, rates, now, onStart, onOrder, on
         </div>
       ) : (
         <div className="px-4 pb-4 pt-3">
+          <div className="mb-2 grid grid-cols-2 gap-1 rounded-xl bg-white/5 p-1" role="tablist" aria-label="Başlatma növü">
+            {(['saat', 'set'] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                role="tab"
+                aria-selected={mode === m}
+                onClick={() => setMode(m)}
+                className={'min-h-[40px] rounded-lg text-[14px] font-bold ' + (mode === m ? 'bg-white text-ink' : 'text-white/60')}
+              >
+                {m === 'saat' ? 'Saatlıq' : 'Set (' + sets.length + ')'}
+              </button>
+            ))}
+          </div>
+          {mode === 'set' ? (
+            sets.length === 0 ? (
+              <p className="rounded-xl bg-white/5 p-3 text-[13px] text-white/60">
+                Hələ set yoxdur. Menyu → SETLƏR bölməsində məhsul yaradın və "Set vaxtı" ilə konsolu yazın.
+              </p>
+            ) : (
+              <div className="grid gap-2">
+                {sets.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setSetId(p.id)}
+                    aria-pressed={setId === p.id}
+                    className={
+                      'flex min-h-[48px] items-center justify-between gap-3 rounded-xl border px-3 text-left transition ' +
+                      (setId === p.id ? 'border-neon-violet bg-neon-violet/15 shadow-[0_0_14px_rgba(157,92,255,.4)]' : 'border-white/10 bg-white/5')
+                    }
+                  >
+                    <span className="min-w-0">
+                      <span className="block truncate text-[15px] font-bold">{p.name}</span>
+                      <span className="block text-[12px] text-white/55">
+                        {(p.set_console ?? station.console) + ' · ' + fmtSetLen(num(p.set_minutes))}
+                      </span>
+                    </span>
+                    <span className="whitespace-nowrap font-bold tabular-nums">{azn(p.price)}</span>
+                  </button>
+                ))}
+              </div>
+            )
+          ) : (
           <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Konsol">
             {CONSOLES.map((c) => (
               <button
@@ -670,6 +742,7 @@ function StationCard({ station, session, items, rates, now, onStart, onOrder, on
               </button>
             ))}
           </div>
+          )}
           <input className={input + ' mt-2'} placeholder="Müştəri adı (istəyə bağlı)" value={customer} onChange={(e) => setCustomer(e.target.value)} aria-label={station.name + ' müştəri adı'} />
           <button
             type="button"
@@ -704,18 +777,20 @@ function StationCard({ station, session, items, rates, now, onStart, onOrder, on
           )}
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || (mode === 'set' && !setId)}
             className={btnPrimary + ' mt-2 w-full'}
             onClick={async () => {
               if (late && (!lateAt || new Date(lateAt).getTime() > Date.now())) return;
+              if (mode === 'set' && !setId) return;
               setBusy(true);
-              await onStart(consoleType, customer, late ? lateAt : null);
+              await onStart(consoleType, customer, late ? lateAt : null, mode === 'set' ? setId : null);
               setCustomer('');
               setLate(false);
+              setSetId(null);
               setBusy(false);
             }}
           >
-            {late ? '▶ Seçilən vaxtdan başlat' : '▶ Başlat'}
+            {mode === 'set' ? (setId ? '▶ Setlə başlat' : 'Set seçin') : late ? '▶ Seçilən vaxtdan başlat' : '▶ Başlat'}
           </button>
         </div>
       )}
@@ -1026,7 +1101,7 @@ function StopModal({ session, station, items, now, onClose, onDone }: StopProps)
   const [result, setResult] = useState<GameSession | null>(null);
 
   const sec = (now - new Date(session.started_at).getTime()) / 1000;
-  const tCost = timeCost(sec, session.rate);
+  const tCost = sessionTimeCost(session, sec);
   const iSum = items.reduce((a, i) => a + i.price * i.qty, 0);
   const disc = Math.max(0, num(discount.replace(',', '.')));
   const name = station?.name ?? session.station_id;
@@ -1059,7 +1134,7 @@ function StopModal({ session, station, items, now, onClose, onDone }: StopProps)
           <Row k="Başladı" v={fmtClock(result.started_at)} />
           <Row k="Bitdi" v={result.ended_at ? fmtClock(result.ended_at) : '—'} />
           <Row k="Müddət" v={fmtHours(num(result.minutes))} />
-          <Row k={'Oyun (' + result.console + ', ' + azn(result.rate) + '/saat)'} v={azn(num(result.time_amount))} />
+          <Row k={num(result.set_minutes) > 0 ? 'Əlavə vaxt' : 'Oyun (' + result.console + ', ' + azn(result.rate) + '/saat)'} v={azn(num(result.time_amount))} />
           <Row k="Sifarişlər" v={azn(num(result.items_amount))} />
           {num(result.discount) > 0 && <Row k="Endirim" v={'−' + azn(num(result.discount))} />}
           <div className="flex justify-between border-t border-white/15 pt-3 text-2xl font-bold">
@@ -1083,7 +1158,10 @@ function StopModal({ session, station, items, now, onClose, onDone }: StopProps)
         </div>
       </div>
       <div className="mt-4 space-y-2 text-[16px]">
-        <Row k={'Oyun (' + billMinutes(sec) + ' dəq)'} v={azn(tCost)} />
+        <Row
+          k={session.set_minutes > 0 ? 'Əlavə vaxt (set ' + fmtSetLen(session.set_minutes) + '-dan sonra)' : 'Oyun (' + billMinutes(sec) + ' dəq)'}
+          v={azn(tCost)}
+        />
         {items.map((i) => (
           <Row key={i.id} k={i.qty + ' × ' + i.name} v={azn(i.price * i.qty)} muted />
         ))}
@@ -1175,7 +1253,10 @@ function ProductsAdmin({ products, reload, notify }: { products: DbProduct[]; re
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="truncate font-bold">{p.name}</div>
-                      <div className="text-[13px] text-white/50">{catTitle(p.category)}</div>
+                      <div className="text-[13px] text-white/50">
+                        {catTitle(p.category)}
+                        {num(p.set_minutes) > 0 ? ' · ' + (p.set_console ?? '') + ' ' + fmtSetLen(num(p.set_minutes)) : ''}
+                      </div>
                     </div>
                     <div className="whitespace-nowrap text-right font-bold tabular-nums">{azn(p.price)}</div>
                   </div>
@@ -1237,6 +1318,8 @@ function ProductForm({ product, defaultCategory, onClose, onSaved }: FormProps) 
     available: product?.available ?? true,
     sort: product ? String(product.sort) : '0',
     image_url: product?.image_url ?? '',
+    set_hours: product?.set_minutes ? String(product.set_minutes / 60) : '',
+    set_console: (product?.set_console ?? 'PS5') as Console,
   });
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -1272,6 +1355,8 @@ function ProductForm({ product, defaultCategory, onClose, onSaved }: FormProps) 
       available: f.available,
       sort: Math.round(num(f.sort)),
       image_url: f.image_url || null,
+      set_minutes: f.category === 'setler' && num(f.set_hours.replace(',', '.')) > 0 ? Math.round(num(f.set_hours.replace(',', '.')) * 60) : null,
+      set_console: f.category === 'setler' && num(f.set_hours.replace(',', '.')) > 0 ? f.set_console : null,
     };
     const { error } = product ? await supabase.from('products').update(row).eq('id', product.id) : await supabase.from('products').insert(row);
     setBusy(false);
@@ -1314,6 +1399,32 @@ function ProductForm({ product, defaultCategory, onClose, onSaved }: FormProps) 
             <input id="pf-cost" className={input} inputMode="decimal" value={f.cost} onChange={(e) => set('cost', e.target.value)} placeholder="0.00" />
           </div>
         </div>
+        {f.category === 'setler' && (
+          <div className="rounded-xl border border-neon-violet/40 bg-neon-violet/10 p-3">
+            <div className="text-[14px] font-bold">Set ayarı</div>
+            <p className="mt-0.5 text-[13px] text-white/60">Set vaxtı yazsanız, masada bu seti seçəndə sayğac avtomatik başlayır. Vaxt bitəndən sonrası seçilən konsolun saatlıq tarifi ilə hesablanır.</p>
+            <div className="mt-2 grid grid-cols-2 gap-3">
+              <div>
+                <label className={label} htmlFor="pf-seth">
+                  Set vaxtı (saat)
+                </label>
+                <input id="pf-seth" className={input} inputMode="decimal" placeholder="məs. 2 və ya 1.5" value={f.set_hours} onChange={(e) => set('set_hours', e.target.value)} />
+              </div>
+              <div>
+                <label className={label} htmlFor="pf-setc">
+                  Konsol
+                </label>
+                <select id="pf-setc" className={input} value={f.set_console} onChange={(e) => set('set_console', e.target.value)}>
+                  {CONSOLES.map((c) => (
+                    <option key={c} value={c} className="bg-night">
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </div>
+        )}
         <p className="text-[13px] text-white/50">
           Bir ədəddən qazanc: <span className={price - cost >= 0 ? 'text-neon-cyan' : 'text-neon-red'}>{azn(price - cost)}</span>. Maya müştərilərə göstərilmir.
         </p>
@@ -1388,12 +1499,14 @@ function rangeOf(id: RangeId, fromStr: string, toStr: string): [Date, Date] {
 
 const isoDay = (d: Date) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
 
-function Reports({ stations }: { stations: Station[] }) {
+function Reports({ stations, products, notify }: { stations: Station[]; products: DbProduct[]; notify: (m: string) => void }) {
   const [range, setRange] = useState<RangeId>('today');
   const [from, setFrom] = useState(isoDay(new Date()));
   const [to, setTo] = useState(isoDay(new Date()));
   const [data, setData] = useState<{ sessions: GameSession[]; items: SaleItem[] } | null>(null);
   const [err, setErr] = useState('');
+  const [version, setVersion] = useState(0);
+  const [editing, setEditing] = useState<GameSession | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -1403,7 +1516,7 @@ function Reports({ stations }: { stations: Station[] }) {
     (async () => {
       const se = await supabase.from('sessions').select('*').eq('status', 'closed').gte('ended_at', f.toISOString()).lt('ended_at', t.toISOString()).order('ended_at', { ascending: false });
       if (se.error) return alive && setErr(errText(se.error.message));
-      const sessions = (se.data ?? []) as GameSession[];
+      const sessions = ((se.data ?? []) as GameSession[]).map((x) => ({ ...x, rate: num(x.rate), set_minutes: num(x.set_minutes) }));
       const items: SaleItem[] = [];
       const ids = sessions.map((s) => s.id);
       for (let i = 0; i < ids.length; i += 100) {
@@ -1417,7 +1530,7 @@ function Reports({ stations }: { stations: Station[] }) {
     return () => {
       alive = false;
     };
-  }, [range, from, to]);
+  }, [range, from, to, version]);
 
   const r = useMemo(() => {
     if (!data) return null;
@@ -1576,10 +1689,12 @@ function Reports({ stations }: { stations: Station[] }) {
 
           {data && data.sessions.length > 0 && (
             <section className="mt-7">
-              <h3 className="mb-3 text-lg font-bold">Bağlanmış seanslar</h3>
+              <h3 className="mb-1 text-lg font-bold">Bağlanmış seanslar</h3>
+              <p className="mb-3 text-[13px] text-white/50">Seansa basın: vaxtı, endirimi və sifarişləri dəyişin və ya seansı silin.</p>
               <ul className="glass divide-y divide-white/10 rounded-2xl">
-                {data.sessions.slice(0, 100).map((s) => (
-                  <li key={s.id} className="flex items-center justify-between gap-3 px-4 py-3 text-[14px]">
+                {data.sessions.slice(0, 200).map((s) => (
+                  <li key={s.id}>
+                    <button type="button" onClick={() => setEditing(s)} className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-[14px] hover:bg-white/5">
                     <div className="min-w-0">
                       <div className="truncate font-semibold">
                         {stName(s.station_id)} · {s.console}
@@ -1589,15 +1704,268 @@ function Reports({ stations }: { stations: Station[] }) {
                         {fmtDay(s.started_at)} {fmtClock(s.started_at)}–{s.ended_at ? fmtClock(s.ended_at) : ''} · {fmtHours(num(s.minutes))}
                       </div>
                     </div>
-                    <div className="whitespace-nowrap font-bold tabular-nums">{azn(num(s.total))}</div>
+                    <span className="flex items-center gap-2 whitespace-nowrap font-bold tabular-nums">
+                      {azn(num(s.total))} <span className="text-white/40">›</span>
+                    </span>
+                    </button>
                   </li>
                 ))}
               </ul>
             </section>
           )}
+
+          {data && data.items.some((i) => !i.session_id) && (
+            <section className="mt-7">
+              <h3 className="mb-1 text-lg font-bold">Masasız satışlar</h3>
+              <p className="mb-3 text-[13px] text-white/50">Sayını, qiymətini dəyişin və ya silin.</p>
+              <ul className="glass divide-y divide-white/10 rounded-2xl px-3">
+                {data.items
+                  .filter((i) => !i.session_id)
+                  .map((i) => (
+                    <ItemEditRow key={i.id} item={i} notify={notify} onChanged={() => setVersion((v) => v + 1)} showTime />
+                  ))}
+              </ul>
+            </section>
+          )}
         </>
       )}
+
+      <AnimatePresence>
+        {editing && (
+          <SessionEditor
+            key="edit"
+            session={editing}
+            station={stations.find((x) => x.id === editing.station_id)}
+            products={products}
+            notify={notify}
+            onClose={() => setEditing(null)}
+            onChanged={() => setVersion((v) => v + 1)}
+          />
+        )}
+      </AnimatePresence>
     </div>
+  );
+}
+
+// ═════════ Hesabatda satılmış məhsulu dəyişmək ═════════
+function ItemEditRow({ item, notify, onChanged, showTime = false }: { item: SaleItem; notify: (m: string) => void; onChanged: () => void; showTime?: boolean }) {
+  const [price, setPrice] = useState(String(num(item.price)));
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setPrice(String(num(item.price))), [item.price]);
+
+  const after = async () => {
+    if (item.session_id) await supabase.rpc('recalc_session', { p_id: item.session_id });
+    onChanged();
+  };
+  const setQty = async (q: number) => {
+    if (q < 1) return remove();
+    setBusy(true);
+    const { error } = await supabase.from('sale_items').update({ qty: q }).eq('id', item.id);
+    setBusy(false);
+    if (error) return notify(errText(error.message));
+    await after();
+  };
+  const savePrice = async () => {
+    const v = num(price.replace(',', '.'));
+    if (v < 0 || v === num(item.price)) return setPrice(String(num(item.price)));
+    setBusy(true);
+    const { error } = await supabase.from('sale_items').update({ price: v }).eq('id', item.id);
+    setBusy(false);
+    if (error) return notify(errText(error.message));
+    await after();
+  };
+  const remove = async () => {
+    if (!window.confirm(item.name + ' silinsin?')) return;
+    setBusy(true);
+    const { error } = await supabase.from('sale_items').delete().eq('id', item.id);
+    setBusy(false);
+    if (error) return notify(errText(error.message));
+    notify(item.name + ' silindi');
+    await after();
+  };
+
+  return (
+    <li className={'flex flex-wrap items-center justify-between gap-2 py-2.5 ' + (busy ? 'opacity-50' : '')}>
+      <div className="min-w-0 flex-1">
+        <div className="truncate font-semibold">{item.name}</div>
+        {showTime && (
+          <div className="text-[13px] text-white/45">
+            {fmtDay(item.created_at)} {fmtClock(item.created_at)}
+          </div>
+        )}
+      </div>
+      <div className="flex items-center gap-1.5">
+        <button type="button" disabled={busy} className="h-9 w-9 rounded-lg bg-white/5 text-lg" onClick={() => setQty(item.qty - 1)} aria-label={item.name + ' azalt'}>
+          −
+        </button>
+        <span className="w-6 text-center font-bold tabular-nums">{item.qty}</span>
+        <button type="button" disabled={busy} className="h-9 w-9 rounded-lg bg-white/5 text-lg" onClick={() => setQty(item.qty + 1)} aria-label={item.name + ' artır'}>
+          +
+        </button>
+        <input
+          className="ml-1 h-9 w-20 rounded-lg border border-white/15 bg-white/5 px-2 text-right text-[15px] tabular-nums focus:border-neon-cyan focus:outline-none"
+          inputMode="decimal"
+          value={price}
+          onChange={(e) => setPrice(e.target.value)}
+          onBlur={savePrice}
+          onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+          aria-label={item.name + ' qiyməti'}
+        />
+        <span className="text-white/50">₼</span>
+        <button type="button" disabled={busy} className="ml-1 h-9 w-9 rounded-lg bg-neon-red/15 text-white" onClick={remove} aria-label={item.name + ' sil'}>
+          ×
+        </button>
+      </div>
+    </li>
+  );
+}
+
+// ═════════ Bağlanmış seansı redaktə etmək ═════════
+type EditorProps = {
+  session: GameSession;
+  station?: Station;
+  products: DbProduct[];
+  notify: (m: string) => void;
+  onClose: () => void;
+  onChanged: () => void;
+};
+
+function SessionEditor({ session, station, products, notify, onClose, onChanged }: EditorProps) {
+  const [s, setS] = useState<GameSession>(session);
+  const [items, setItems] = useState<SaleItem[] | null>(null);
+  const [startAt, setStartAt] = useState(toLocalInput(new Date(session.started_at)));
+  const [endAt, setEndAt] = useState(session.ended_at ? toLocalInput(new Date(session.ended_at)) : toLocalInput(new Date()));
+  const [discount, setDiscount] = useState(String(num(session.discount)));
+  const [q, setQ] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const name = station?.name ?? s.station_id;
+
+  const loadItems = useCallback(async () => {
+    const { data } = await supabase.from('sale_items').select('*').eq('session_id', session.id).order('created_at');
+    setItems(((data ?? []) as SaleItem[]).map((i) => ({ ...i, price: num(i.price), cost: num(i.cost) })));
+  }, [session.id]);
+
+  const refresh = useCallback(async () => {
+    const { data } = await supabase.from('sessions').select('*').eq('id', session.id).single();
+    if (data) setS({ ...(data as GameSession), rate: num(data.rate), set_minutes: num(data.set_minutes) });
+    await loadItems();
+    onChanged();
+  }, [session.id, loadItems, onChanged]);
+
+  useEffect(() => {
+    loadItems();
+  }, [loadItems]);
+
+  const saveTimes = async () => {
+    setErr('');
+    if (new Date(endAt).getTime() <= new Date(startAt).getTime()) return setErr('Bitmə vaxtı başlanğıcdan sonra olmalıdır');
+    setBusy(true);
+    const { error } = await supabase.rpc('update_closed_session', {
+      p_id: s.id,
+      p_started_at: new Date(startAt).toISOString(),
+      p_ended_at: new Date(endAt).toISOString(),
+      p_discount: Math.max(0, num(discount.replace(',', '.'))),
+    });
+    setBusy(false);
+    if (error) return setErr(errText(error.message));
+    notify(name + ': seans yeniləndi');
+    await refresh();
+  };
+
+  const addProduct = async (p: DbProduct) => {
+    setBusy(true);
+    const { error } = await supabase.from('sale_items').insert({ session_id: s.id, product_id: p.id, name: p.name, price: p.price, cost: p.cost, qty: 1, created_at: s.ended_at ?? undefined });
+    if (!error) await supabase.rpc('recalc_session', { p_id: s.id });
+    setBusy(false);
+    if (error) return notify(errText(error.message));
+    notify(p.name + ' əlavə olundu');
+    setQ('');
+    await refresh();
+  };
+
+  const removeSession = async () => {
+    if (!window.confirm(name + ' seansı və onun bütün sifarişləri silinsin? Bu, hesabatdan da çıxacaq.')) return;
+    setBusy(true);
+    const { error } = await supabase.from('sessions').delete().eq('id', s.id);
+    setBusy(false);
+    if (error) return setErr(errText(error.message));
+    notify(name + ': seans silindi');
+    onChanged();
+    onClose();
+  };
+
+  const found = q.trim() ? products.filter((p) => p.name.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 8) : [];
+
+  return (
+    <Modal title={name + ' — seansı redaktə et'} onClose={onClose} wide>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <div>
+          <label className={label} htmlFor="ed-start">
+            Başladı
+          </label>
+          <input id="ed-start" type="datetime-local" className={input} value={startAt} onChange={(e) => setStartAt(e.target.value)} />
+        </div>
+        <div>
+          <label className={label} htmlFor="ed-end">
+            Bitdi
+          </label>
+          <input id="ed-end" type="datetime-local" className={input} value={endAt} onChange={(e) => setEndAt(e.target.value)} />
+        </div>
+        <div>
+          <label className={label} htmlFor="ed-disc">
+            Endirim (₼)
+          </label>
+          <input id="ed-disc" className={input} inputMode="decimal" value={discount} onChange={(e) => setDiscount(e.target.value)} />
+        </div>
+      </div>
+      <button type="button" disabled={busy} className={btnGhost + ' mt-3'} onClick={saveTimes}>
+        Vaxtı və endirimi yadda saxla
+      </button>
+
+      <h3 className="mt-6 text-[16px] font-bold">Sifarişlər</h3>
+      {items === null ? (
+        <Spinner />
+      ) : items.length === 0 ? (
+        <p className="mt-2 text-[14px] text-white/50">Bu seansda sifariş yoxdur.</p>
+      ) : (
+        <ul className="mt-1 divide-y divide-white/10">
+          {items.map((i) => (
+            <ItemEditRow key={i.id} item={i} notify={notify} onChanged={refresh} />
+          ))}
+        </ul>
+      )}
+      <div className="mt-3">
+        <input className={input} placeholder="Məhsul əlavə et: adını yazın…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Məhsul əlavə et" />
+        {found.length > 0 && (
+          <ul className="mt-1 divide-y divide-white/10 rounded-xl bg-white/5">
+            {found.map((p) => (
+              <li key={p.id}>
+                <button type="button" disabled={busy} className="flex w-full justify-between gap-3 px-3 py-2.5 text-left hover:bg-white/5" onClick={() => addProduct(p)}>
+                  <span className="truncate">+ {p.name}</span>
+                  <span className="whitespace-nowrap tabular-nums text-white/70">{azn(p.price)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <div className="mt-5 space-y-2 rounded-2xl bg-white/5 p-4 text-[15px]">
+        <Row k="Müddət" v={fmtHours(num(s.minutes))} />
+        <Row k={s.set_minutes > 0 ? 'Əlavə vaxt' : 'Oyun (' + s.console + ')'} v={azn(num(s.time_amount))} />
+        <Row k="Sifarişlər" v={azn(num(s.items_amount))} />
+        {num(s.discount) > 0 && <Row k="Endirim" v={'−' + azn(num(s.discount))} />}
+        <div className="flex justify-between border-t border-white/15 pt-2 text-xl font-bold">
+          <span>Cəmi</span>
+          <span className="tabular-nums">{azn(num(s.total))}</span>
+        </div>
+      </div>
+      {err && <p className="mt-3 text-[14px] text-neon-red">{err}</p>}
+      <button type="button" disabled={busy} className={btnDanger + ' mt-4 w-full'} onClick={removeSession}>
+        Seansı tamamilə sil
+      </button>
+    </Modal>
   );
 }
 

@@ -19,7 +19,9 @@
   },
   "include": [
     "App.tsx",
+    "Admin.tsx",
     "main.tsx",
-    "menu.ts"
+    "menu.ts",
+    "supabase.ts"
   ]
 }

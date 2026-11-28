@@ -1,20 +1,8 @@
 // ─────────────────────────────────────────────────────────────
-//  MENYU MƏLUMATLARI
-//  Məhsul əlavə etmək, silmək, qiymət və ya şəkil dəyişmək üçün
-//  yalnız bu faylı redaktə edin. Hər kateqoriyanın "products"
-//  siyahısı hazırda boşdur.
-//
-//  Məhsul nümunəsinin formatı (kopyalayıb "products: [ ... ]" içinə yazın):
-//
-//    {
-//      id: 'unikal-kod',             // təkrarlanmayan qısa kod
-//      name: 'Məhsulun adı',
-//      price: 0,                     // AZN ilə, məsələn 2.5
-//      description: 'Qısa açıqlama', // istəyə bağlı
-//      image: '/menu/sekil.jpg',     // şəkli public/menu qovluğuna qoyun (istəyə bağlı)
-//      badge: 'Yeni',                // istəyə bağlı nişan
-//      available: true,              // false olsa kartda "Bitib" yazılır
-//    },
+//  MENYU AYARLARI
+//  Məhsullar artıq bu faylda deyil: onları admin paneldən əlavə edin,
+//  silin, qiymətini və şəklini dəyişin → superligaclub.com/#admin
+//  Bu faylda yalnız kateqoriyalar və saytın ümumi ayarları qalır.
 // ─────────────────────────────────────────────────────────────
 
 export type Product = {
@@ -34,7 +22,6 @@ export type Category = {
   title: string;
   tagline: string;
   accent: string; // kateqoriyanın neon rəngi
-  products: Product[];
 };
 
 export const categories: Category[] = [
@@ -43,35 +30,30 @@ export const categories: Category[] = [
     title: 'ATIŞDIRMALIQLAR',
     tagline: 'Oyun arası qəlyanaltı',
     accent: '#ff3ecf',
-    products: [],
   },
   {
     id: 'yemekler',
     title: 'YEMƏKLƏR',
     tagline: 'Doyurucu seçimlər',
     accent: '#ff2d55',
-    products: [],
   },
   {
     id: 'soyuq-ickiler',
     title: 'SOYUQ İÇKİLƏR',
     tagline: 'Sərinləşdirici içkilər',
     accent: '#3de8ff',
-    products: [],
   },
   {
     id: 'isti-ickiler',
     title: 'İSTİ İÇKİLƏR',
     tagline: 'İsidən içkilər',
     accent: '#9d5cff',
-    products: [],
   },
   {
     id: 'setler',
     title: 'SETLƏR',
     tagline: 'Dostlarla birlikdə',
     accent: '#4d7cff',
-    products: [],
   },
 ];
 

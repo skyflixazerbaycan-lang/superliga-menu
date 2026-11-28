@@ -1,0 +1,238 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+html {
+  overflow-x: clip;
+  scroll-behavior: smooth;
+  scroll-padding-top: 140px;
+  background: #05030c;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  margin: 0;
+  background: #05030c;
+  color: #f3f1ff;
+  font-family: 'Chakra Petch', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
+}
+
+button {
+  font-family: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid #3de8ff;
+  outline-offset: 3px;
+}
+
+/* ── Neon yazılar ─────────────────────────────── */
+.neon-white {
+  color: #f6f4ff;
+  text-shadow:
+    0 0 6px rgba(255, 255, 255, 0.7),
+    0 0 18px rgba(61, 232, 255, 0.75),
+    0 0 42px rgba(61, 232, 255, 0.45),
+    0 0 90px rgba(157, 92, 255, 0.55);
+}
+.neon-cyan {
+  color: #bff7ff;
+  text-shadow:
+    0 0 6px rgba(61, 232, 255, 0.9),
+    0 0 20px rgba(61, 232, 255, 0.6),
+    0 0 50px rgba(77, 124, 255, 0.5);
+}
+.grad-text {
+  background: linear-gradient(100deg, #3de8ff 0%, #8f7bff 45%, #ff3ecf 75%, #ff2d55 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 22px rgba(157, 92, 255, 0.45));
+}
+
+/* ── Glassmorphism ─────────────────────────────── */
+.glass {
+  background: linear-gradient(140deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.02));
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+.glass-dark {
+  background: rgba(8, 5, 22, 0.72);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(140%);
+}
+
+/* ── Axan neon çərçivə ─────────────────────────── */
+.neon-border {
+  position: relative;
+}
+.neon-border::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  padding: 1.5px;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #3de8ff, #9d5cff, #ff2d55, #ff3ecf, #3de8ff);
+  background-size: 300% 100%;
+  animation: border-flow 5s linear infinite;
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+@keyframes border-flow {
+  to {
+    background-position: 300% 0;
+  }
+}
+
+/* ── YouTube fon videosu (ekranı tam örtür) ────── */
+.yt-cover iframe {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100vw, 177.78vh);
+  height: max(100vh, 56.25vw);
+  transform: translate(-50%, -50%) scale(1.18);
+  pointer-events: none;
+  border: 0;
+}
+
+/* ── Neon xətlər ───────────────────────────────── */
+.flow {
+  stroke-dasharray: 0.16 0.84;
+  animation: flow var(--d, 7s) linear infinite;
+  animation-delay: var(--delay, 0s);
+}
+@keyframes flow {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* ── Tüstü ─────────────────────────────────────── */
+.smoke {
+  position: absolute;
+  border-radius: 50%;
+  will-change: transform;
+  animation: drift var(--d, 26s) ease-in-out infinite alternate;
+}
+@keyframes drift {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(var(--x, 6vw), var(--y, -4vh), 0) scale(1.15);
+  }
+  100% {
+    transform: translate3d(calc(var(--x, 6vw) * -0.6), calc(var(--y, -4vh) * -1), 0) scale(0.95);
+  }
+}
+
+/* ── Üzən dairələr ────────────────────────────── */
+.orb {
+  position: absolute;
+  border-radius: 50%;
+  animation: float var(--d, 14s) ease-in-out infinite alternate;
+}
+@keyframes float {
+  to {
+    transform: translate3d(var(--x, 0), var(--y, -30px), 0);
+  }
+}
+
+.spin-slow {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  animation: spin var(--d, 30s) linear infinite;
+}
+.spin-rev {
+  animation-direction: reverse;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.flicker {
+  animation: flicker 2.6s linear 1 both;
+}
+@keyframes flicker {
+  0%, 8%, 12%, 20%, 23% { opacity: 0; }
+  10%, 22%, 26%, 100% { opacity: 1; }
+}
+
+.pulse-glow {
+  animation: pulse-glow 3.2s ease-in-out infinite;
+}
+@keyframes pulse-glow {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+.shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(110deg, transparent 30%, rgba(255, 255, 255, 0.28) 50%, transparent 70%);
+  background-size: 250% 100%;
+  animation: shimmer 3.4s ease-in-out infinite;
+  pointer-events: none;
+}
+@keyframes shimmer {
+  0% { background-position: 150% 0; }
+  60%, 100% { background-position: -100% 0; }
+}
+
+.scan {
+  animation: scan 3.6s ease-in-out infinite;
+}
+@keyframes scan {
+  0% { transform: translateY(-100%); opacity: 0; }
+  15% { opacity: 1; }
+  85% { opacity: 1; }
+  100% { transform: translateY(100%); opacity: 0; }
+}
+
+.draw path,
+.draw circle,
+.draw rect,
+.draw line {
+  stroke-dasharray: 1;
+  animation: draw 3.2s ease-in-out infinite alternate;
+}
+@keyframes draw {
+  0% { stroke-dashoffset: 1; }
+  55%, 100% { stroke-dashoffset: 0; }
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}

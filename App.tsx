@@ -2,10 +2,11 @@
 // Məhsulları bu faylda YOX, menu.ts faylında dəyişin.
 import { AnimatePresence, MotionConfig, motion, useMotionTemplate, useMotionValue, useScroll, useSpring, useTransform } from 'framer-motion';
 import type { MotionStyle, MotionValue } from 'framer-motion';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent, ReactNode } from 'react';
 import { SITE, categories, formatPrice } from './menu';
 import type { Category, CategoryId, Product } from './menu';
+import { supabase } from './supabase';
 
 // ═════════ Particles ═════════
 type ParticlesProps = { density?: number; className?: string };
@@ -921,6 +922,41 @@ function Intro({ onEnter }: { onEnter: () => void }) {
   );
 }
 
+// ═════════ Məhsullar (Supabase bazasından) ═════════
+type ProductsState = { loading: boolean; byCat: Record<string, Product[]> };
+
+function useProducts(): ProductsState {
+  const [state, setState] = useState<ProductsState>({ loading: true, byCat: {} });
+  useEffect(() => {
+    let alive = true;
+    supabase
+      .from('products')
+      .select('id,category,name,price,description,image_url,badge,available,sort,created_at')
+      .order('sort')
+      .order('created_at')
+      .then(({ data }) => {
+        if (!alive) return;
+        const byCat: Record<string, Product[]> = {};
+        for (const r of data ?? []) {
+          (byCat[r.category] ??= []).push({
+            id: r.id,
+            name: r.name,
+            price: Number(r.price),
+            description: r.description ?? undefined,
+            image: r.image_url ?? undefined,
+            badge: r.badge ?? undefined,
+            available: r.available,
+          });
+        }
+        setState({ loading: false, byCat });
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return state;
+}
+
 // ═════════ MenuPage ═════════
 type MenuPageProps = { onBack: () => void; preview?: boolean };
 
@@ -940,7 +976,9 @@ function MenuPage({ onBack, preview = false }: MenuPageProps) {
   const isTouch = useMemo(() => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches, []);
 
   const cat = categories.find((c) => c.id === active) as Category;
-  const products = preview && cat.products.length === 0 ? PLACEHOLDERS : cat.products;
+  const { loading, byCat } = useProducts();
+  const catProducts = byCat[cat.id] ?? [];
+  const products = preview && catProducts.length === 0 ? PLACEHOLDERS : catProducts;
 
   const { scrollY } = useScroll();
   const hazeY = useTransform(scrollY, [0, 3000], [0, -320]);
@@ -1117,7 +1155,7 @@ function MenuPage({ onBack, preview = false }: MenuPageProps) {
                       <span className="min-w-0">
                         <span className="block break-words text-[13px] font-bold leading-tight tracking-[0.02em] min-[400px]:text-[14px] sm:text-[16px] sm:tracking-[0.04em]">{c.title}</span>
                         <span className="mt-1 block text-[13px] text-white/55">
-                          {c.products.length ? `${c.products.length} məhsul` : 'Tezliklə'}
+                          {loading ? '…' : byCat[c.id]?.length ? `${byCat[c.id].length} məhsul` : 'Tezliklə'}
                         </span>
                       </span>
                     </span>
@@ -1166,8 +1204,13 @@ function MenuPage({ onBack, preview = false }: MenuPageProps) {
               {products.length > 0 ? (
                 <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4">
                   {products.map((p, i) => (
-                    <ProductCard key={p.id} product={p} category={cat} index={i} placeholder={preview && cat.products.length === 0} onOpen={setOpen} />
+                    <ProductCard key={p.id} product={p} category={cat} index={i} placeholder={preview && catProducts.length === 0} onOpen={setOpen} />
                   ))}
+                </div>
+              ) : loading ? (
+                <div className="glass flex items-center justify-center gap-3 rounded-3xl py-16 text-white/60">
+                  <span className="h-5 w-5 animate-spin rounded-full border-2 border-white/20 border-t-neon-cyan" />
+                  Menyu yüklənir…
                 </div>
               ) : (
                 <EmptyState category={cat} />
@@ -1416,7 +1459,7 @@ type View = 'intro' | 'menu';
 const hash = typeof window !== 'undefined' ? window.location.hash : '';
 const PREVIEW = hash.includes('kart-onizleme');
 
-export default function App() {
+function MenuApp() {
   const [view, setView] = useState<View>(/menyu|kart-onizleme/.test(hash) ? 'menu' : 'intro');
   const [transition, setTransition] = useState(false);
   const busy = useRef(false);
@@ -1448,4 +1491,25 @@ export default function App() {
       <BackgroundMusic />
     </MotionConfig>
   );
+}
+
+// ═════════ Marşrut: menyu və ya admin panel (#admin) ═════════
+const Admin = lazy(() => import('./Admin'));
+const isAdminHash = () => window.location.hash.startsWith('#admin');
+
+export default function App() {
+  const [admin, setAdmin] = useState(isAdminHash);
+  useEffect(() => {
+    const onHash = () => setAdmin(isAdminHash());
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+  if (admin) {
+    return (
+      <Suspense fallback={<div className="flex min-h-screen items-center justify-center text-white/60">Yüklənir…</div>}>
+        <Admin />
+      </Suspense>
+    );
+  }
+  return <MenuApp />;
 }

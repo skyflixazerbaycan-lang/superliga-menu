@@ -1252,6 +1252,162 @@ function Portal({ rotate }: { rotate: MotionValue<number> }) {
   );
 }
 
+// ═════════ BackgroundMusic ═════════
+/**
+ * Arxa fon musiqisi. Brauzerlər səsli musiqinin özbaşına başlamasına icazə vermir,
+ * ona görə musiqi səssiz hazırlanır və istifadəçi ekrana ilk toxunanda səs açılır.
+ * Sağ aşağı küncdəki düymə ilə söndürüb-yandırmaq olur.
+ */
+function BackgroundMusic() {
+  const host = useRef<HTMLDivElement>(null);
+  const player = useRef<any>(null);
+  const ready = useRef(false);
+  const wanted = useRef(false);
+  const started = useRef(false);
+  const [audible, setAudible] = useState(false);
+  const [visible, setVisible] = useState(false);
+
+  const start = useCallback(() => {
+    wanted.current = true;
+    const p = player.current;
+    if (!ready.current || !p) return;
+    try {
+      if (!started.current) {
+        started.current = true;
+        p.seekTo(0, true);
+      }
+      p.unMute();
+      p.setVolume(SITE.musicVolume);
+      p.playVideo();
+      setAudible(true);
+    } catch {
+      /* boş */
+    }
+  }, []);
+
+  const stop = useCallback(() => {
+    wanted.current = false;
+    try {
+      player.current?.pauseVideo();
+    } catch {
+      /* boş */
+    }
+    setAudible(false);
+  }, []);
+
+  useEffect(() => {
+    if (!SITE.musicId) return;
+    let alive = true;
+    loadYouTubeApi()
+      .then((YT) => {
+        if (!alive || !host.current) return;
+        const el = document.createElement('div');
+        host.current.appendChild(el);
+        player.current = new YT.Player(el, {
+          host: 'https://www.youtube-nocookie.com',
+          videoId: SITE.musicId,
+          width: '200',
+          height: '200',
+          playerVars: {
+            autoplay: 1,
+            mute: 1,
+            controls: 0,
+            loop: 1,
+            playlist: SITE.musicId,
+            playsinline: 1,
+            rel: 0,
+            disablekb: 1,
+            fs: 0,
+            iv_load_policy: 3,
+          },
+          events: {
+            onReady: (e: any) => {
+              ready.current = true;
+              setVisible(true);
+              e.target.mute();
+              e.target.playVideo();
+              if (wanted.current) start();
+            },
+            onStateChange: (e: any) => {
+              if (e.data === 0) {
+                e.target.seekTo(0);
+                e.target.playVideo();
+              }
+            },
+          },
+        });
+      })
+      .catch(() => {
+        /* musiqi yüklənmədi — sayt musiqisiz işləyir */
+      });
+    return () => {
+      alive = false;
+      try {
+        player.current?.destroy();
+      } catch {
+        /* boş */
+      }
+    };
+  }, [start]);
+
+  // ilk toxunuşda (və ya klaviatura düyməsində) səsi aç
+  useEffect(() => {
+    if (!SITE.musicId) return;
+    const events = ['pointerdown', 'touchend', 'keydown'];
+    const remove = () => events.forEach((ev) => window.removeEventListener(ev, onFirst, true));
+    function onFirst(e: Event) {
+      const t = e.target as HTMLElement | null;
+      if (t?.closest?.('[data-music-toggle]')) return;
+      start();
+      remove();
+    }
+    events.forEach((ev) => window.addEventListener(ev, onFirst, true));
+    return remove;
+  }, [start]);
+
+  if (!SITE.musicId) return null;
+
+  return (
+    <>
+      <div ref={host} aria-hidden="true" className="pointer-events-none fixed bottom-0 left-0 -z-10 h-[200px] w-[200px] opacity-0" />
+      <AnimatePresence>
+        {visible && (
+          <motion.button
+            type="button"
+            data-music-toggle
+            onClick={() => (audible ? stop() : start())}
+            aria-label={audible ? 'Musiqini dayandır' : 'Musiqini aç'}
+            className="glass-dark fixed bottom-[max(16px,env(safe-area-inset-bottom))] right-4 z-40 flex h-12 w-12 items-center justify-center rounded-full border border-white/15"
+            style={{ boxShadow: audible ? '0 0 18px rgba(61,232,255,.55), 0 0 40px rgba(157,92,255,.35)' : 'none' }}
+            initial={{ opacity: 0, scale: 0.6 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.6 }}
+            whileTap={{ scale: 0.9 }}
+          >
+            {audible ? (
+              <span className="flex h-5 items-end gap-[3px]" aria-hidden="true">
+                {[0, 1, 2, 3].map((i) => (
+                  <motion.span
+                    key={i}
+                    className="w-[3px] rounded-full bg-neon-cyan"
+                    animate={{ height: ['30%', '100%', '45%', '80%', '30%'] }}
+                    transition={{ duration: 1.1, repeat: Infinity, delay: i * 0.15, ease: 'easeInOut' }}
+                  />
+                ))}
+              </span>
+            ) : (
+              <svg viewBox="0 0 24 24" className="h-5 w-5 text-white/80" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M11 5 6 9H3v6h3l5 4V5z" />
+                <path d="m22 9-6 6M16 9l6 6" />
+              </svg>
+            )}
+          </motion.button>
+        )}
+      </AnimatePresence>
+    </>
+  );
+}
+
 // ═════════ App ═════════
 type View = 'intro' | 'menu';
 
@@ -1289,6 +1445,7 @@ export default function App() {
       <AnimatePresence>{view === 'intro' && <Intro key="intro" onEnter={enterMenu} />}</AnimatePresence>
       {view === 'menu' && <MenuPage onBack={backToIntro} preview={PREVIEW} />}
       <AnimatePresence>{transition && <NeonTransition key="transition" />}</AnimatePresence>
+      <BackgroundMusic />
     </MotionConfig>
   );
 }

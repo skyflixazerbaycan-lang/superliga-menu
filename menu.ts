@@ -90,6 +90,11 @@ export const SITE = {
   // (https://www.youtube.com/watch?v=322VYTJtesE → "322VYTJtesE")
   youtubeId: '322VYTJtesE',
 
+  // Arxa fon musiqisi (YouTube ID-si). Musiqi ilk toxunuşda başlayır.
+  // (https://www.youtube.com/watch?v=Vh_3zdmaHbk → "Vh_3zdmaHbk"). Söndürmək üçün '' yazın.
+  musicId: 'Vh_3zdmaHbk',
+  musicVolume: 60, // səs səviyyəsi 0–100
+
   // Video bu müddətdə başlamasa, alternativ animasiyalı fon qalır (millisaniyə)
   videoTimeoutMs: 7000,
 };
